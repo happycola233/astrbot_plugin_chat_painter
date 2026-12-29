@@ -1,0 +1,343 @@
+{
+  "enabled": {
+    "description": "允许在 QQ 使用生图",
+    "type": "bool",
+    "default": false
+  },
+  "mode": {
+    "description": "调用方式",
+    "type": "string",
+    "default": "images",
+    "options": [
+      "images",
+      "responses"
+    ],
+    "hint": "Images 单独请求图片接口，可独立更换渠道，逐张控制用量。Responses 由当前对话模型使用原生生图工具，需要 GPT 联网 v1.4.0 及以上，可能一次产生多笔费用。"
+  },
+  "groups": {
+    "description": "允许的 QQ 群",
+    "type": "list",
+    "default": [],
+    "hint": "每行一个群号。留空时不在群聊开放。"
+  },
+  "users": {
+    "description": "允许使用的人",
+    "type": "list",
+    "default": [],
+    "hint": "每行一个 QQ 号。留空无人可用。填 * 允许已开放会话内的所有人。"
+  },
+  "private": {
+    "description": "允许已授权的人私聊生图",
+    "type": "bool",
+    "default": false
+  },
+  "api_base": {
+    "description": "独立 API Base",
+    "type": "string",
+    "default": "",
+    "hint": "Images 模式使用。填写包含版本路径的地址，例如 https://api.openai.com/v1。与独立 API Key 一起填写。"
+  },
+  "api_key": {
+    "description": "独立 API Key",
+    "type": "string",
+    "default": "",
+    "hint": "填写与独立 API Base 对应的密钥。复用提供商时两个字段都留空。密钥保存在本机插件配置中。",
+    "obvious_hint": true
+  },
+  "provider": {
+    "description": "复用提供商的连接",
+    "type": "string",
+    "default": "",
+    "hint": "Images 模式下同时复用它的 API Base 和 API Key。独立连接优先。"
+  },
+  "model": {
+    "description": "生图模型 ID",
+    "type": "string",
+    "default": "",
+    "hint": "按图片服务填写模型名，留空则不传 model，仅适用于支持默认模型的服务。"
+  },
+  "edits": {
+    "description": "支持改图和参考图",
+    "type": "bool",
+    "default": true,
+    "hint": "例如“把刚才那张的背景换成夜晚”。Images 会将选中的原图发送到图片编辑接口，需支持 /images/edits。原生模式由会话提供商处理附图。"
+  },
+  "allow_avatars": {
+    "description": "允许使用 QQ 头像作为参考图",
+    "type": "bool",
+    "default": false,
+    "hint": "仅在 Images 改图且读空气 v1.10.0 及以上接管时可用。为合照等明确的绘图请求，将选中的 QQ 头像原图发送给图片上游。普通参考图和头像合计最多 3 张。"
+  },
+  "edit_no_store": {
+    "description": "改图时发送 store=false",
+    "type": "bool",
+    "default": false,
+    "hint": "仅用于 Images 改图。开启后请求上游不保存编辑会话。关闭后不发送 store，是否保存由上游决定。"
+  },
+  "timeout": {
+    "description": "每张图片最长等待秒数",
+    "type": "int",
+    "default": 600,
+    "hint": "仅适用于 Images。大图可能需要几分钟，超时后不重新画。可填 30 到 1800。"
+  },
+  "download_hosts": {
+    "description": "允许下载成图的其他域名",
+    "type": "list",
+    "default": [],
+    "hint": "通常留空。Images 返回临时图片链接且域名与接口不同时，只填可信域名，例如 cdn.example.com。下载图片不会附带 API Key。"
+  },
+  "profile": {
+    "description": "图片请求参数",
+    "type": "string",
+    "default": "custom",
+    "options": [
+      "custom",
+      "auto"
+    ],
+    "hint": "custom 使用下方填写的参数，新装请求 1024x1024 和 high。auto 表示由上游决定，插件不发送分辨率、画质、格式、审核等参数。"
+  },
+  "size": {
+    "description": "默认分辨率",
+    "type": "string",
+    "default": "1024x1024",
+    "hint": "仅自定义时使用。可填宽x高或接口支持的规格名称，留空由上游决定。"
+  },
+  "quality": {
+    "description": "默认画质",
+    "type": "string",
+    "default": "high",
+    "hint": "GPT Image 可填 auto、low、medium、high。部分模型还支持 xhigh 和 max。其他接口按其支持的档位填写，留空不传。"
+  },
+  "complexity": {
+    "description": "画面规划",
+    "type": "string",
+    "default": "",
+    "hint": "接口支持画面规划时可填 low、medium 或 high。留空不传。"
+  },
+  "output_format": {
+    "description": "输出格式",
+    "type": "string",
+    "default": "",
+    "hint": "可选 png、jpeg、webp。渠道支持动图时也可填 gif。留空由上游决定。"
+  },
+  "moderation": {
+    "description": "内容审核",
+    "type": "string",
+    "default": "low",
+    "options": [
+      "",
+      "low",
+      "auto"
+    ],
+    "hint": "low 使用较宽松的审核，auto 请求自动审核。留空不发送 moderation，审核强度由上游决定。"
+  },
+  "background": {
+    "description": "默认背景",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "auto",
+      "opaque",
+      "transparent"
+    ],
+    "hint": "透明需要 PNG 或 WebP。留空不传，Images 仍可按下方允许范围选择。"
+  },
+  "output_compression": {
+    "description": "图片压缩值",
+    "type": "string",
+    "default": "",
+    "hint": "只对 JPEG 和 WebP 传 output_compression，范围 0 到 100。留空由上游决定。"
+  },
+  "backgrounds": {
+    "description": "可选背景",
+    "type": "list",
+    "default": [
+      "auto",
+      "transparent",
+      "opaque"
+    ],
+    "hint": "允许 Images 工具按用户需要选择。清空后仅使用默认值。"
+  },
+  "formats": {
+    "description": "可选图片格式",
+    "type": "list",
+    "default": [
+      "png",
+      "jpeg",
+      "webp"
+    ],
+    "hint": "Images 可以按要求从这些格式中选。可填 png、jpeg、webp，支持动图的渠道可以加 gif。"
+  },
+  "action": {
+    "description": "原生工具操作",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "auto",
+      "generate",
+      "edit"
+    ],
+    "hint": "只对 Responses 原生工具生效。edit 需要附图且已允许改图。"
+  },
+  "input_fidelity": {
+    "description": "保留原图细节",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "low",
+      "high"
+    ],
+    "hint": "只在带参考图的请求中生效。旧接口兼容参数，GPT Image 2 及以上留空。"
+  },
+  "allow_mask": {
+    "description": "允许上传编辑蒙版",
+    "type": "bool",
+    "default": true,
+    "hint": "Images 编辑时，用户可单独附带一张和第一张参考图同尺寸的透明 PNG 蒙版。透明处为要改的区域。"
+  },
+  "response_format": {
+    "description": "成图返回方式",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "b64_json",
+      "url"
+    ],
+    "hint": "仅用于要求设置返回方式的兼容文生图接口，GPT Image 留空即可。"
+  },
+  "stream": {
+    "description": "图片接口传输方式",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "true",
+      "false"
+    ],
+    "hint": "仅 Images。true 接收服务器事件流，false 请求普通响应。留空不发送。"
+  },
+  "partial_images": {
+    "description": "流式预览张数",
+    "type": "string",
+    "default": "",
+    "options": [
+      "",
+      "0",
+      "1",
+      "2",
+      "3"
+    ],
+    "hint": "仅 Images 流式时发送。预览只用于管理页，不计成图，不发往聊天。"
+  },
+  "sizes": {
+    "description": "可选分辨率",
+    "type": "list",
+    "default": [
+      "1024x1024",
+      "1536x1024",
+      "1024x1536",
+      "auto"
+    ],
+    "hint": "为 Images 工具增加可选尺寸。例如填写渠道支持的多种宽x高，模型可按用途选比例。"
+  },
+  "qualities": {
+    "description": "可选画质",
+    "type": "list",
+    "default": [
+      "low",
+      "medium",
+      "high",
+      "auto"
+    ],
+    "hint": "仅 Images。按渠道填写允许切换的画质档位，默认画质自动包含在内。"
+  },
+  "max_pixels": {
+    "description": "总像素上限",
+    "type": "int",
+    "default": 0,
+    "hint": "仅当渠道接受任意尺寸时填写。填入后，Images 可按比例取最大合规尺寸，0 时只用指定规格。本地最多处理 2400 万像素。"
+  },
+  "min_pixels": {
+    "description": "总像素下限",
+    "type": "int",
+    "default": 0,
+    "hint": "宽乘高的最小值，0 表示不设下限。"
+  },
+  "max_edge": {
+    "description": "最长边（像素）",
+    "type": "int",
+    "default": 0,
+    "hint": "0 表示不限制。"
+  },
+  "step": {
+    "description": "宽高须为此数的倍数",
+    "type": "int",
+    "default": 1,
+    "hint": "例如接口只接受 8 的倍数就填 8。1 表示任意整像素。"
+  },
+  "max_ratio": {
+    "description": "长边与短边的最大比值",
+    "type": "int",
+    "default": 0,
+    "hint": "例如允许 1:4 到 4:1 就填 4。0 表示不限制。"
+  },
+  "max_count": {
+    "description": "每批张数上限",
+    "type": "int",
+    "default": 3,
+    "hint": "默认只画一张，用户要求多版时再增加。Images 逐张请求，原生模式只能事前预留额度。"
+  },
+  "user_limit": {
+    "description": "每人每日额度",
+    "type": "int",
+    "default": 5
+  },
+  "chat_limit": {
+    "description": "每个会话每日额度",
+    "type": "int",
+    "default": 12
+  },
+  "total_limit": {
+    "description": "所有会话每日总额度",
+    "type": "int",
+    "default": 30
+  },
+  "keep_days": {
+    "description": "原图保留天数",
+    "type": "int",
+    "default": 14
+  },
+  "preview_days": {
+    "description": "看图副本保留天数",
+    "type": "int",
+    "default": 30
+  },
+  "instructions": {
+    "description": "工具使用说明",
+    "type": "text",
+    "default": "",
+    "hint": "留空恢复默认。"
+  },
+  "review": {
+    "description": "看成图时的说明",
+    "type": "text",
+    "default": "",
+    "hint": "留空恢复默认。"
+  },
+  "frame_count": {
+    "description": "GIF 帧数",
+    "type": "string",
+    "default": "",
+    "hint": "仅 GIF 输出。可填 2 到 16，留空不传。"
+  },
+  "frame_duration_ms": {
+    "description": "GIF 每帧时长（毫秒）",
+    "type": "string",
+    "default": "",
+    "hint": "仅 GIF 输出。可填 20 到 2000，留空不传。"
+  }
+}

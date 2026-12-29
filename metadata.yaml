@@ -1,0 +1,16 @@
+name: astrbot_plugin_chat_painter
+display_name: 聊天生图
+desc: 在 QQ 里直接让机器人画图、改图，一次出多版。机器人能看见成图，把评价和图片放在一条消息里，能接着改刚才的第二张。搭配读空气可用群友头像画合照。支持单独配置 Images 接口，也可联动 GPT 联网使用 Responses 原生生图。带作品、用量和授权管理。只适配 SnowLuma。
+short_desc: 在 QQ 画图、改图、看图再聊，支持独立 Images 接口和 Responses 原生生图。
+category: media
+tags: [QQ, AI绘画, 生图, 改图, 合照, Images]
+version: v0.4.0
+author: happycola233
+repo: https://github.com/happycola233/astrbot_plugin_chat_painter
+astrbot_version: ">=4.30.5"
+support_platforms: [aiocqhttp]
+views:
+  - name: studio
+    target: plugin_page
+    title: 聊天生图
+    description: 查看作品和任务，配置生图接口、允许使用的人和每日额度。
