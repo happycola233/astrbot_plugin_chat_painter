@@ -31,6 +31,10 @@ LABELS = {
 }
 
 
+class QuotaExceeded(Problem):
+    """Nothing has been reserved or dispatched. A later request may try again."""
+
+
 def pack(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -118,8 +122,9 @@ class Ledger:
         # Only keep IDs connected to our work, never a log of unrelated recalls.
         if self.db.execute(
             "SELECT 1 FROM jobs WHERE chat=? AND (mid=? OR receipt=? OR EXISTS ("
-            "SELECT 1 FROM json_each(jobs.info,'$.parents') p WHERE json_extract(p.value,'$.mid')=?))",
-            (chat, mid, mid, mid),
+            "SELECT 1 FROM json_each(jobs.info,'$.parents') p WHERE json_extract(p.value,'$.mid')=?)"
+            " OR EXISTS (SELECT 1 FROM json_each(jobs.info,'$.guards') g WHERE g.value=?))",
+            (chat, mid, mid, mid, mid),
         ).fetchone():
             with self.db:
                 self.db.execute(
@@ -133,34 +138,39 @@ class Ledger:
             ).fetchone()
         )
 
-    def claim(self, target, config, params, prompts, parents, native=False):
+    def check_claim(self, target, config, count):
+        """Check before fetching portraits and again atomically when reserving."""
         chat, mid, uid = target["chat"], target["mid"], target["uid"]
         if not mid or not chat or not uid:
             raise Problem("找不到明确的原消息。")
-        count = len(prompts) if not native else positive(config.get("max_count", 3), 3)
         if count < 1 or count > positive(config.get("max_count", 3), 3):
             raise Problem("张数超过单次上限，请减少张数。")
-        day = date.today().isoformat()
+        if self.db.execute(
+            "SELECT 1 FROM jobs WHERE chat=? AND mid=?", (chat, mid)
+        ).fetchone():
+            raise Problem("这条消息已经处理过，不会再次扣额。")
+        if self.db.execute(
+            "SELECT 1 FROM jobs WHERE chat=? AND uid=? AND state IN (?,?,?,?,?)",
+            (chat, uid, *ACTIVE),
+        ).fetchone():
+            raise Problem("这位用户上一批还在处理，等完成后再改图。")
+        used = self.usage(chat, uid)
+        for n, key, label, default in zip(
+            used,
+            ("total_limit", "chat_limit", "user_limit"),
+            ("全局", "会话", "个人"),
+            (30, 12, 5),
+        ):
+            if n + count > positive(config.get(key, default)):
+                raise QuotaExceeded(label + "今日剩余额度不足。")
+
+    def claim(self, target, config, params, prompts, parents, native=False):
+        chat, mid, uid = target["chat"], target["mid"], target["uid"]
+        count = len(prompts) if not native else positive(config.get("max_count", 3), 3)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if self.db.execute(
-                "SELECT 1 FROM jobs WHERE chat=? AND mid=?", (chat, mid)
-            ).fetchone():
-                raise Problem("这条消息已经处理过，不会再次扣额。")
-            if self.db.execute(
-                "SELECT 1 FROM jobs WHERE chat=? AND uid=? AND state IN (?,?,?,?,?)",
-                (chat, uid, *ACTIVE),
-            ).fetchone():
-                raise Problem("这位用户上一批还在处理，等完成后再改图。")
-            used = self.usage(chat, uid)
-            for n, key, label, default in zip(
-                used,
-                ("total_limit", "chat_limit", "user_limit"),
-                ("全局", "会话", "个人"),
-                (30, 12, 5),
-            ):
-                if n + count > positive(config.get(key, default)):
-                    raise Problem(label + "今日剩余额度不足。")
+            self.check_claim(target, config, count)
+            day = date.today().isoformat()
             now = time.time()
             job = dict(
                 **target,
@@ -231,20 +241,41 @@ class Ledger:
         suffix = "view.jpg" if small else item["ext"]
         return self.path / f"{item['ref']}.{suffix}"
 
-    def sent(self, chat, uid, *, quote="", after=0):
-        where = "receipt=?" if quote else "uid=?"
+    def sent(self, chat, uid, *, quote="", after=0, group=False):
+        where, args = " AND uid=?", (uid,)
+        if quote:
+            where, args = " AND receipt=?", (quote,)
+        elif group and ":GroupMessage:" in chat:
+            where, args = "", ()
         rows = self.db.execute(
-            f"SELECT info FROM jobs WHERE chat=? AND {where} AND receipt<>''"
+            f"SELECT info FROM jobs WHERE chat=?{where} AND receipt<>''"
             " AND state IN ('sent','partial') AND created>=? ORDER BY created DESC LIMIT 2",
-            (chat, quote or uid, after),
+            (chat, *args, after),
         ).fetchall()
         results = [json.loads(r[0]) for r in rows]
-        if results and (
-            self.recalled(chat, results[0]["receipt"])
-            or self.recalled(chat, results[0]["mid"])
+        if results and any(
+            self.recalled(chat, mid)
+            for mid in (
+                results[0]["receipt"],
+                results[0]["mid"],
+                *results[0].get("guards", []),
+                *(parent["mid"] for parent in results[0]["parents"]),
+            )
         ):
             return []
         return results
+
+    def by_receipt(self, chat, receipt):
+        """An exact QQ message, including an unusable one. Never fall back to a different job."""
+        if not receipt:
+            return None
+        rows = self.db.execute(
+            "SELECT info FROM jobs WHERE chat=? AND receipt=? LIMIT 2",
+            (chat, receipt),
+        ).fetchall()
+        if len(rows) > 1:
+            raise Problem("作品回执重复，请重新发图。")
+        return json.loads(rows[0][0]) if rows else None
 
     def recent(self, before=0, limit=40):
         return [

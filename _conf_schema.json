@@ -68,6 +68,12 @@
     "default": false,
     "hint": "仅在 Images 改图且读空气 v1.10.0 及以上接管时可用。为合照等明确的绘图请求，将选中的 QQ 头像原图发送给图片上游。普通参考图和头像合计最多 3 张。"
   },
+  "allow_group_context": {
+    "description": "允许根据群聊上下文选人和选图",
+    "type": "bool",
+    "default": false,
+    "hint": "需读空气 v1.11.0+ 和 Images 改图。获授权的群友可以接着别人的要求画、改图或重试，使用本群原图和作品。另开头像参考后，还能按上下文选群友头像。选中的原图会上传图片服务，按本次请求人计费。请先确认群友接受。"
+  },
   "edit_no_store": {
     "description": "改图时发送 store=false",
     "type": "bool",

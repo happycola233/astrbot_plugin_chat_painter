@@ -86,14 +86,14 @@ async def review(provider, persona, job, paths, guide):
     prov.provider_config = {**config, "custom_extra_body": safe}
     if getattr(prov, "client", None) and hasattr(prov.client, "with_options"):
         prov.client = prov.client.with_options(max_retries=0)
-    prompt = json.dumps(
-        {
-            "用户原话": job["request"],
-            "实际成图数": len(paths),
-            "缺少的版本": job.get("missing", []),
-        },
-        ensure_ascii=False,
-    )
+    details = {
+        "用户原话": job["request"],
+        "实际成图数": len(paths),
+        "缺少的版本": job.get("missing", []),
+    }
+    if job.get("resume_from"):
+        details["本次接着画的要求（以成图为准）"] = list(dict.fromkeys(job["prompts"]))
+    prompt = json.dumps(details, ensure_ascii=False)
     system = (
         persona
         + "\n"

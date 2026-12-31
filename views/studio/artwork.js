@@ -199,6 +199,8 @@ export function detail(j, labels) {
         row("对话模型", j.provider) +
         row("绘图方式", via(j) + (j.parents.length ? " · 改图" : "")) +
         row("发送方", j.linked ? "读空气" : "聊天生图") +
+        row("本次请求", j.number ? "#" + j.number : "") +
+        row("接着哪条画", j.resume_from ? "#" + j.resume_from : "") +
         row("QQ 回执", j.receipt || "未确认") +
         row("发图顺序", j.order.map((n) => "生成图 " + n).join(" → ")) +
         row("参考图", j.parents.map((p) => p.avatar ? p.avatar + "的头像" : p.label || "图 " + p.slot).join("、")) +

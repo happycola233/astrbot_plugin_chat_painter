@@ -22,6 +22,7 @@ def test_install_and_wildcard(config):
     group = "qq:GroupMessage:101"
     direct = "qq:FriendMessage:202"
     assert not config["users"] and not config["enabled"]
+    assert not config["allow_group_context"] and not config["allow_avatars"]
     assert config["edits"] and config["max_count"] == 3
     config.update(enabled=True, groups=["101"], private=True)
     assert not allowed(config, group, "202")

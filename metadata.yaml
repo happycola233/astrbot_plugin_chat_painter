@@ -1,10 +1,10 @@
 name: astrbot_plugin_chat_painter
 display_name: 聊天生图
-desc: 在 QQ 群聊和私聊中用自然语言画图、修改图片，支持多图生成、参考图和连续改图。搭配「读空气」还能用群友的 QQ 头像画合照。自带可视化管理页面，可浏览作品、查看用量、管理权限。仅适配 SnowLuma。
+desc: 在 QQ 群聊和私聊中用自然语言画图、修改图片，支持多图生成、参考图和连续改图。搭配「读空气」还能用 QQ 头像画合照，接着同群其他人的要求改图或重试。管理页可浏览作品、查看用量、管理权限。仅适配 SnowLuma。
 short_desc: 在 QQ 里画图、改照片。一次可以画多张，选一张接着改。
 category: media
 tags: [QQ, AI绘画, 生图, 改图, 合照, Images]
-version: v0.4.0
+version: v0.5.0
 author: happycola233
 repo: https://github.com/happycola233/astrbot_plugin_chat_painter
 astrbot_version: ">=4.30.5"

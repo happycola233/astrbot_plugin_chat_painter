@@ -1,4 +1,4 @@
-"""Select only the requester's work in this chat, in actual delivery order."""
+"""Resolve selected pictures in QQ delivery order, within the current chat."""
 
 from __future__ import annotations
 
@@ -30,17 +30,23 @@ def positions(text):
     )
 
 
-def previous(ledger, chat, uid, text, quote=""):
+def previous(ledger, chat, uid, text, quote="", *, group=False):
     """Return stable public positions, never remap a missing #2 onto #1."""
     picks = positions(text)
     if not quote and not picks and not FOLLOW.search(text):
         return [], ""
-    rows = ledger.sent(chat, uid, quote=quote, after=0 if quote else time.time() - 900)
+    group = group and ":GroupMessage:" in chat
+    rows = ledger.sent(
+        chat, uid, quote=quote, after=0 if quote else time.time() - 900, group=group
+    )
     if not rows:
         return [], ""
-    if rows[0]["uid"] != uid:
+    if rows[0]["uid"] != uid and not group:
         return [], "引用的是别人的作品，不能直接改，请让对方提供图片。"
     if len(rows) > 1:
+        if group and not re.search(r"最新|刚画|刚才|最后一批", text):
+            # The model can still select a particular batch by message number.
+            return [], ""
         if (
             picks
             and all(1 <= i <= len(rows[0]["order"]) for i in picks)
@@ -69,6 +75,11 @@ def previous(ledger, chat, uid, text, quote=""):
                 "mid": job["receipt"],
                 "original": original,
                 "visual": view if view.is_file() else original,
+                "guards": [
+                    job["mid"],
+                    *job.get("guards", []),
+                    *(r["mid"] for r in job["parents"]),
+                ],
             }
         )
     return refs, ""
@@ -89,6 +100,47 @@ def choose(refs, requested, text=""):
     ):
         raise Problem("参考图编号无效，请先确认是哪张图。")
     return [available[s] for s in slots]
+
+
+def delivered(ledger, chat, receipt, place):
+    """Find an exact, delivered work. None means the bot sent an ordinary image."""
+    job = ledger.by_receipt(chat, receipt)
+    if job is None:
+        return None
+    guards = list(
+        dict.fromkeys(
+            [job["mid"], *job.get("guards", []), *(p["mid"] for p in job["parents"])]
+        )
+    )
+    if (
+        job["state"] not in ("sent", "partial")
+        or any(ledger.recalled(chat, mid) for mid in [receipt, *guards])
+        or not 1 <= place <= len(job["order"])
+    ):
+        raise Problem("这张作品未送达、已撤回或图序不符，请核对。")
+    index = job["order"][place - 1]
+    item = next((f for f in job["files"] if f["index"] == index), None)
+    if not item or item.get("expired") or not ledger.file(item).is_file():
+        raise Problem("作品原图已过期，请重新发图。")
+    return {"source": item["ref"], "original": ledger.file(item), "guards": guards}
+
+
+def select_group(requested, resolve):
+    """Resolve only explicit choices. Aliases and #message:place may name the same picture."""
+    if not requested:
+        return []
+    if not isinstance(requested, str) or len(requested) > 160:
+        raise Problem("请按顺序填写参考图编号。")
+    slots = [s for s in re.split(r"[,，、\s]+", requested.strip()) if s]
+    if not 1 <= len(slots) <= 3:
+        raise Problem("请选择一至三张参考图。")
+    try:
+        refs = [dict(resolve(s), slot=i) for i, s in enumerate(slots, 1)]
+    except ValueError as exc:
+        raise Problem(str(exc)) from exc
+    if len({r["source"] for r in refs}) != len(refs):
+        raise Problem("选择了重复的图片，请核对图序。")
+    return refs
 
 
 def avatar_selectors(raw, count):

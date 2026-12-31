@@ -77,6 +77,8 @@ export function form(prefs) {
       <div id="editStorage">
         ${field("allow_avatars", "允许使用 QQ 头像作为参考图")}
         <p class="muted">${prefs.avatar_support ? "例如「画我和 @小雨 的海边合照」。" : "需由读空气 v1.10.0 或更新版接管会话。"}选中的头像原图会发给图片上游。普通参考图和头像合计最多 3 张。</p>
+        ${field("allow_group_context", "允许根据群聊上下文选人和选图")}
+        <p class="muted">${prefs.group_context_support ? "例如「接着小雨刚才那张改」「帮她重试」。" : "需由读空气 v1.11.0 或更新版接管群聊。"}获授权的群友能使用本群其他人发的图片和作品，按本次请求人扣额度。另开头像参考后可按上下文选群友。选中的原图会上传图片服务，撤回无法收回已上传的内容。请先确认群友接受。</p>
         ${field("allow_mask", "允许上传编辑蒙版")}<p class="muted">用户需另附一张与原图同尺寸的 PNG，完全透明处表示要修改的区域。</p>
         ${field("edit_no_store", "改图时发送 store=false")}<p class="muted">开启后，改图时请求上游不保存编辑会话。关闭后不发送 store，是否保存由上游决定。</p></div>
     </section>

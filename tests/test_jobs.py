@@ -2,7 +2,13 @@ import time
 
 import pytest
 from astrbot_plugin_chat_painter.ledger import Ledger
-from astrbot_plugin_chat_painter.references import arrange, choose, previous
+from astrbot_plugin_chat_painter.references import (
+    arrange,
+    choose,
+    delivered,
+    previous,
+    select_group,
+)
 from astrbot_plugin_chat_painter.settings import Connection, Problem, allowed
 
 A = "foo:GroupMessage:111"
@@ -128,3 +134,93 @@ def test_active_edit_protects_original_then_expires(tmp_path):
     db.expire(cfg)
     assert not db.file(one).exists()
     db.db.close()
+
+
+def test_group_work_uses_exact_receipt_and_current_requester_limits(tmp_path):
+    db = Ledger(tmp_path)
+    job = completed(db)
+    assert not previous(db, A, "b", "第二张", "qq1")[0]
+    preview, _ = previous(db, A, "b", "第二张", "qq1", group=True)
+    assert preview[0]["source"] == job["files"][0]["ref"]
+    assert not previous(db, B, "b", "第二张", "qq1", group=True)[0]
+    assert delivered(db, B, "qq1", 1) is None
+    second = delivered(db, A, "qq1", 2)
+    assert second["original"].read_bytes() == b"\1"
+    assert second["guards"] == ["1"]
+    with pytest.raises(Problem):
+        delivered(db, A, "qq1", 3)
+    retry = {**target("retry", "b"), "guards": second["guards"]}
+    cfg = {"chat_limit": 2, "user_limit": 1}
+    with pytest.raises(Problem, match="会话"):
+        db.check_claim(retry, cfg, 1)
+    assert db.usage(A, "b") == [2, 2, 0]
+    cfg["chat_limit"] = 4
+    db.check_claim(retry, cfg, 1)
+    entry = db.claim(
+        retry, cfg, {}, ["edit"], [{"mid": "qq1", "source": second["source"]}]
+    )
+    assert db.usage(A, "b") == [3, 3, 1]
+    assert db.usage(A, "a") == [3, 3, 2]
+    with pytest.raises(Problem, match="已经处理"):
+        db.claim(retry, cfg, {}, ["edit"], [])
+    db.update(entry, state="sent")
+    with pytest.raises(Problem, match="个人"):
+        db.check_claim(target("more", "b"), cfg, 1)
+    db.db.close()
+
+
+@pytest.mark.parametrize("mid", ["1", "qq1", "photo", "old_request"])
+def test_recall_of_any_source_prevents_reuse_across_restarts(tmp_path, mid):
+    db = Ledger(tmp_path)
+    job = completed(db)
+    db.update(
+        job, guards=["old_request"], parents=[{"mid": "photo", "source": "qq-picture"}]
+    )
+    assert set(delivered(db, A, "qq1", 1)["guards"]) == {"1", "old_request", "photo"}
+    db.recall(B, mid)
+    assert delivered(db, A, "qq1", 1)
+    db.recall(A, mid)
+    db.db.close()
+    db = Ledger(tmp_path)
+    assert db.recalled(A, mid)
+    assert not previous(db, A, "b", "第二张", "qq1", group=True)[0]
+    with pytest.raises(Problem):
+        delivered(db, A, "qq1", 1)
+    db.db.close()
+
+
+def test_no_fallback_to_another_batch_preview_or_unsent_work(tmp_path):
+    db = Ledger(tmp_path)
+    old = completed(db)
+    new = completed(db, "2")
+    assert previous(db, A, "b", "第二张", group=True) == ([], "")
+    assert delivered(db, A, "qq1", 2)["source"] != delivered(db, A, "qq2", 2)["source"]
+    db.file(old["files"][0]).unlink()
+    assert db.file(old["files"][0], True).exists()
+    with pytest.raises(Problem, match="过期"):
+        delivered(db, A, "qq1", 2)
+    db.update(new, state="uncertain")
+    with pytest.raises(Problem):
+        delivered(db, A, "qq2", 1)
+    db.update(new, state="partial", order=[2])
+    assert delivered(db, A, "qq2", 1)["source"] == new["files"][1]["ref"]
+    with pytest.raises(Problem):
+        delivered(db, A, "qq2", 2)
+    db.db.close()
+
+
+def test_explicit_choices_preserve_upload_order_and_cannot_repeat_an_alias():
+    sources = {"1": "a", "#4:2": "a", "#2:1": "b"}
+
+    def resolve(selector):
+        if selector not in sources:
+            raise ValueError("不可用")
+        return {"source": sources[selector]}
+
+    assert select_group("#2:1，#4:2", resolve) == [
+        {"source": "b", "slot": 1},
+        {"source": "a", "slot": 2},
+    ]
+    for invalid in ["1,1", "1,#4:2", "#4:9", "1,2,3,4", ",", ["1"], "x" * 200]:
+        with pytest.raises(Problem):
+            select_group(invalid, resolve)

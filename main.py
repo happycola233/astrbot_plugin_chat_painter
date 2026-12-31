@@ -19,11 +19,19 @@ from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
 )
 
 from .images import decode, inspect_image, request_one, validate_mask, visual_copy
-from .ledger import LABELS, Ledger, check
+from .ledger import LABELS, Ledger, QuotaExceeded, check
 from .native import NativeTurn
-from .references import arrange, avatar_selectors, choose, previous
+from .references import (
+    arrange,
+    avatar_selectors,
+    choose,
+    delivered,
+    previous,
+    select_group,
+)
 from .review import review
 from .settings import (
+    GROUP_INSTRUCTIONS,
     INSTRUCTIONS,
     TOOL,
     Problem,
@@ -53,10 +61,14 @@ def raw_chat(event):
 
 
 def source(ref):
-    return {k: ref[k] for k in ("source", "slot", "mid", "avatar", "label") if k in ref}
+    return {
+        k: ref[k]
+        for k in ("source", "slot", "mid", "avatar", "label", "number", "place")
+        if k in ref
+    }
 
 
-@register(NAME, "happycola233", "在 QQ 里画图、看图和接着改图", "0.4.0")
+@register(NAME, "happycola233", "在 QQ 里画图、看图和接着改图", "0.5.0")
 class ChatPainter(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -109,11 +121,17 @@ class ChatPainter(Star):
 
     def available(self, job):
         chat = job["chat"]
-        if not self.permitted(chat, job["uid"]) or (chat, job["mid"]) in self.withdrawn:
+        if not self.permitted(chat, job["uid"]):
             return False
-        if self.ledger.recalled(chat, job["mid"]) or any(
-            (chat, p["mid"]) in self.withdrawn or self.ledger.recalled(chat, p["mid"])
-            for p in job.get("parents", job.get("refs", []))
+        if (job.get("_context") or job.get("group_context")) and (
+            not job["linked"] or not self.group_enabled(chat)
+        ):
+            return False
+        sources = job.get("parents", job.get("refs", []))
+        mids = {job["mid"], *job.get("guards", []), *(p["mid"] for p in sources)}
+        if any(
+            (chat, mid) in self.withdrawn or self.ledger.recalled(chat, mid)
+            for mid in mids
         ):
             return False
         if job["linked"]:
@@ -134,10 +152,20 @@ class ChatPainter(Star):
             and hasattr(self.room, "avatar_references")
         )
 
-    def related(self, chat, uid, text, quote):
+    def group_enabled(self, chat):
+        return bool(
+            ":GroupMessage:" in chat
+            and self.mixed_originals
+            and self.config.get("allow_group_context") is True
+            and hasattr(self.room, "group_reference")
+        )
+
+    def related(self, chat, uid, text, quote, *, group=False):
         if not self.permitted(chat, uid):
             return [], ""
-        refs, notice = previous(self.ledger, chat, uid, text, quote)
+        if group and not self.group_enabled(chat):
+            return [], ""
+        refs, notice = previous(self.ledger, chat, uid, text, quote, group=group)
         if any((chat, r["mid"]) in self.withdrawn for r in refs):
             return [], "图片已撤回。"
         return refs, notice
@@ -234,6 +262,11 @@ class ChatPainter(Star):
             candidates = self.standalone(event, req)
         if not candidates:
             return
+        if run and (
+            run.chat != raw_chat(event)
+            or any(t["chat"] != run.chat or not t["linked"] for t in candidates)
+        ):
+            return
         provider = self.context.get_using_provider(event.unified_msg_origin)
         if (
             not provider
@@ -254,6 +287,11 @@ class ChatPainter(Star):
             )
             return
         portraits = bool(run and self.avatar_enabled())
+        group = bool(
+            run
+            and self.group_enabled(run.chat)
+            and any(t.get("_context") for t in candidates)
+        )
         hints = []
         for t in candidates:
             t["provider"] = provider.meta().id
@@ -261,17 +299,22 @@ class ChatPainter(Star):
             if t["warning"]:
                 hints.append(label + "：" + t["warning"])
             else:
-                ids = "、".join(
-                    f"{r['slot']}（{r['label']}）" if r.get("label") else str(r["slot"])
-                    for r in t["refs"]
-                )
-                hints.append(f"{label} 可用参考图编号 {ids or '无'}")
+                if t.get("_context"):
+                    hints.append(f"本次请求 {label} " + t["_hint"])
+                else:
+                    ids = "、".join(
+                        f"{r['slot']}（{r['label']}）"
+                        if r.get("label")
+                        else str(r["slot"])
+                        for r in t["refs"]
+                    )
+                    hints.append(f"{label} 可用参考图编号 {ids or '无'}")
                 if portraits and (tags := self.room.avatar_hint(t)):
                     hints.append(f"{label} 头像标记（不含呼叫机器人）{tags}")
         candidates = [t for t in candidates if not t["warning"]]
         req.prompt = (
             (req.prompt or "")
-            + "\n绘图范围（只在用户明确要画图或改图时使用）："
+            + "\n绘图范围（只在用户明确要画图、改图或重试时使用）："
             + "。".join(hints)
         )
         if not candidates:
@@ -307,21 +350,47 @@ class ChatPainter(Star):
             )
         elif mode == "images":
             item = copy.copy(tool)
+            item.parameters = copy.deepcopy(item.parameters)
+            props = item.parameters.get("properties", {})
             item.description = self.config.get("instructions") or INSTRUCTIONS
             if self.room:
                 item.description += " 群聊统计用群报。"
             item.description += f" 一次至多 {self.limit} 张。"
+            if group:
+                item.description += GROUP_INSTRUCTIONS
+                if "prompt" in props:
+                    props["prompt"]["description"] = (
+                        "送去绘图的画面描述。改图时写明改哪里、保留什么。"
+                        "prompt 和 variants 用图1、图2指代素材，例如把图1的猫脸换成图2的头像。"
+                        "仅为区分人物时用图序。用户要求写进画面的昵称、题字等要原样保留。"
+                    )
+                if "references" in props:
+                    props["references"]["description"] = (
+                        "选中的参考图，按顺序填 #消息号:图序 或本次列出的编号，如 #28:2,#51:1。新画留空。"
+                    )
+            else:
+                props.pop("resume_from", None)
             if portraits:
                 item.description += (
                     " 仅在对方要求按头像画、画本人或群友合照等需要本人形象时选 avatars，"
-                    "不用先查头像。按用户视角，本人=发起人，机器人=你，@1=该消息第一位被@的群友。"
-                    "没@时可填本条明确写出的群友名字。不能填 QQ 号或链接。"
+                    "不用先查头像。本人=本次请求人，机器人=你，@1=本次消息第一位被@的群友。"
+                )
+                if group:
+                    item.description += (
+                        "允许按上下文填本群唯一姓名或称呼，不必本条点名。#28 表示第28条的作者，"
+                        "#28@1 表示那条消息里第一位被@的群友。旧需求里的我用 #旧消息号。"
+                    )
+                elif run and ":GroupMessage:" in run.chat:
+                    item.description += "没@时可填本条明确写出的群友名字。"
+                else:
+                    item.description += "私聊只可选本人和机器人。"
+                item.description += (
+                    "不能填 QQ 号或链接。"
                     "普通参考图在前，头像按填写顺序在后，共最多3张。用图序区分角色，切勿发送头像链接或账号。"
                     "人物不明或取图失败先让对方确认，不要改用文字猜画。"
                 )
             else:
-                item.parameters = copy.deepcopy(item.parameters)
-                item.parameters.get("properties", {}).pop("avatars", None)
+                props.pop("avatars", None)
             item.description += option_hint(self.config)
             if not self.config.get("edits"):
                 item.description += " 当前接口只开了文生图，不能改图。"
@@ -331,9 +400,24 @@ class ChatPainter(Star):
         event.set_extra("enable_streaming", False)
 
     def claim(self, target, params, descriptions, refs, native=False):
-        fields = {k: v for k, v in target.items() if k not in ("refs", "warning")}
+        fields = {
+            k: v
+            for k, v in target.items()
+            if k not in ("refs", "warning") and not k.startswith("_")
+        }
+        fields["guards"] = list(
+            dict.fromkeys(
+                [
+                    *target.get("guards", []),
+                    *(mid for r in refs for mid in r.get("guards", [])),
+                ]
+            )
+        )
+        parents = [source(r) for r in refs]
+        if not self.available(dict(fields, parents=parents)):
+            raise Problem("请求、原图或权限已失效，请重新确认。")
         return self.ledger.claim(
-            fields, self.config, params, descriptions, [source(r) for r in refs], native
+            fields, self.config, params, descriptions, parents, native
         )
 
     def started(self, event, job):
@@ -351,6 +435,53 @@ class ChatPainter(Star):
             except Exception as exc:  # noqa: BLE001 - optional UI must not interrupt delivery
                 logger.warning(f"[聊天生图] 决策同步失败 {type(exc).__name__}")
 
+    def select_material(self, target, references, mask, resume_from):
+        """The model can select a source, never a different requester or destination."""
+        chat = target["chat"]
+        if target.get("_context"):
+            if not target["linked"] or not self.group_enabled(chat):
+                raise Problem("当前会话没有开启群聊上下文选图。")
+
+            def work(mid, place):
+                return delivered(self.ledger, chat, mid, place)
+
+            def resolve(selector):
+                return self.room.group_reference(target, selector, work)
+
+            guards = [mid for _, mid in target["_chain"]]
+            if resume_from:
+                try:
+                    guards.extend(
+                        self.room.previous_request(
+                            target, resume_from, bool(references)
+                        )
+                    )
+                except ValueError as exc:
+                    raise Problem(str(exc)) from exc
+            refs = select_group(references, resolve)
+            masks = select_group(mask, resolve) if mask else []
+            target = dict(
+                target,
+                guards=guards,
+                resume_from=resume_from,
+                group_context=True,
+            )
+        else:
+            if resume_from:
+                raise Problem("本轮不支持从群聊记录恢复需求。")
+            refs = choose(target["refs"], references, target["request"])
+            masks = choose(target["refs"], mask) if mask else []
+        if mask:
+            if not refs or not self.config.get("allow_mask"):
+                raise Problem("蒙版编辑需要先允许蒙版并选择原图。")
+            if len(masks) != 1 or masks[0]["source"] in {r["source"] for r in refs}:
+                raise Problem("请指定一张单独的 PNG 蒙版。")
+            entry = dict(masks[0], mask=True)
+            if target.get("_context"):
+                entry["slot"] = len(refs) + 1
+            refs.append(entry)
+        return target, refs
+
     @filter.llm_tool(name=TOOL)
     async def paint_image(
         self,
@@ -367,12 +498,13 @@ class ChatPainter(Star):
         variants: str = "",
         verbatim: bool = False,
         avatars: str = "",
+        resume_from: int = 0,
     ):
         """用户明确要画图、改图时使用，提交后等待程序交付。
 
         Args:
             prompt(string): 要画的内容，改图时说明改哪里、保留什么。
-            number(number): 原始请求消息编号，聊天记录里 # 后的数字。只有一条时可省略。
+            number(number): 本轮发起请求的消息编号，聊天记录里 # 后的数字。只有一条时可省略。
             count(number): 独立成图张数，默认一张。
             references(string): 改图时填写本轮可用参考图编号，如 2 或 1,2。新画留空。
             size(string): 按需求选宽高比，如 1:1、9:16、16:9，也可填开放的像素尺寸。无需指定时留空。
@@ -383,6 +515,7 @@ class ChatPainter(Star):
             variants(string): 多张不同设计时用三个竖线 ||| 分隔每版的完整描述，否则留空。
             verbatim(boolean): 用户要求把该消息全文原样作为绘图提示时才填 true。
             avatars(string): 可选 QQ 头像，按顺序用逗号分隔，如 本人,@1 或 小雨,机器人。只选明确要画的人。
+            resume_from(number): 续画或重试时填本群旧需求的消息编号。仍需明确提供画面描述和所需素材。
         """
         candidates = event.get_extra(SESSION) or []
         if not candidates or self.config.get("mode", "images") != "images":
@@ -390,32 +523,67 @@ class ChatPainter(Star):
         if event.get_extra(ACCEPTED):
             return "已经受理，不能重复提交。"
         try:
+            if any(
+                isinstance(v, bool) or not isinstance(v, int) or v < 0
+                for v in (number, resume_from)
+            ):
+                raise Problem("请用非负整数填写消息编号。")
             matches = [t for t in candidates if not number or t["number"] == number]
             run = event.get_extra(RUN)
             if len(matches) != 1 or (run and len(run.targets) > 1 and not number):
-                raise Problem("请指定本轮发起需求的原消息编号。")
+                raise Problem(
+                    "number 请选择本轮请求消息 "
+                    + "、".join(f"#{t['number']}" for t in candidates)
+                    + (
+                        "，旧需求编号填 resume_from。"
+                        if any(t.get("_context") for t in candidates)
+                        else "。"
+                    )
+                )
             t = matches[0]
+            if t["linked"] and (
+                not run
+                or run.chat != t["chat"]
+                or run.chat != raw_chat(event)
+                or not any(
+                    m.no == t["number"]
+                    and m.mid == t["mid"]
+                    and m.uid == t["uid"]
+                    and not m.recalled
+                    and not m.hidden
+                    and not m.is_self
+                    for m in run.targets
+                )
+                or (
+                    t.get("_context")
+                    and t["_context"] is not run.data.get("paint_context")
+                )
+            ):
+                raise Problem("请选本轮仍有效的请求，旧需求不能作为计费消息。")
             if not self.available(t) or (
                 run and (run.cancelled or run.data.get("pictures"))
             ):
                 raise Problem("原消息已失效、会话不可用或这一轮正在画群报。")
-            if (
-                t["mid"] in (event.get_extra("chat_painter_need_avatars") or ())
-                and not avatars
-            ):
-                raise Problem("缺少需要的头像。请让对方确认，不能改用文字重画。")
-            if avatars:
-                needs = set(event.get_extra("chat_painter_need_avatars") or ())
-                needs.add(t["mid"])
-                event.set_extra("chat_painter_need_avatars", needs)
-            refs = choose(t["refs"], references, t["request"])
-            if mask:
-                if not refs or not self.config.get("allow_mask"):
-                    raise Problem("蒙版编辑需要先允许蒙版并选择原图。")
-                masks = choose(t["refs"], mask)
-                if len(masks) != 1 or masks[0] in refs:
-                    raise Problem("请指定一张单独的 PNG 蒙版。")
-                refs.append({**masks[0], "mask": True})
+            # A failed edit must not be retried as a paid, text-only approximation.
+            needs = event.get_extra("chat_painter_materials") or {}
+            supplied = {
+                name
+                for name, value in (
+                    ("参考图", references),
+                    ("头像", avatars),
+                    ("蒙版", mask),
+                    ("旧需求", resume_from),
+                )
+                if value
+            }
+            missing = set(needs.get(t["mid"], ())) - supplied
+            if missing:
+                raise Problem(
+                    "缺少之前指定的" + "、".join(sorted(missing)) + "，不能省略后重画。"
+                )
+            needs[t["mid"]] = sorted(supplied)
+            event.set_extra("chat_painter_materials", needs)
+            t, refs = self.select_material(t, references, mask, resume_from)
             if avatars and (not t["linked"] or not self.avatar_enabled()):
                 raise Problem("当前会话没有开启 QQ 头像参考，请让对方直接发图。")
             if avatars and mask:
@@ -438,6 +606,7 @@ class ChatPainter(Star):
                 raise Problem("GIF 不支持编辑蒙版。")
             channel = self.channel()
             if people:
+                self.ledger.check_claim(t, self.config, len(desc))
                 try:
                     portraits = await self.room.avatar_references(t, people)
                     for portrait in portraits:
@@ -460,13 +629,21 @@ class ChatPainter(Star):
                         dict(
                             portrait,
                             slot=slot,
-                            mid=t["mid"],
+                            mid=portrait.get("mid", t["mid"]),
                             source=f"avatar-{t['mid']}-{slot}",
                         )
                     )
             job = self.claim(t, params, desc, refs)
+        except QuotaExceeded as exc:
+            if run and t.get("_context"):
+                run.data["paint_denied"] = t["_context"].quota_note(
+                    t["number"], refs, people, len(desc)
+                )
+            return "未提交：" + str(exc)
         except Problem as exc:
             return "未提交：" + str(exc)
+        if run:
+            run.data.pop("paint_denied", None)
         self.started(event, job)
         self.update(job, state="queued", mask_slot=refs[-1]["slot"] if mask else None)
         self.launch(event, job, channel, refs)
@@ -627,6 +804,9 @@ class ChatPainter(Star):
                     ) = await self.context.persona_manager.resolve_selected_persona(
                         umo=job["chat"], platform_name="aiocqhttp"
                     )
+                    if not self.available(job):
+                        self.update(job, state="cancelled")
+                        return
                     paths = [str(self.ledger.file(f, True)) for f in job["files"]]
                     text = await review(
                         provider,

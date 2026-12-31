@@ -152,6 +152,7 @@ class Studio:
                 ],
                 "linked": bool(self.plugin.room),
                 "avatar_support": hasattr(self.plugin.room, "avatar_references"),
+                "group_context_support": hasattr(self.plugin.room, "group_reference"),
                 "native": bool(
                     getattr(
                         self.plugin.star("astrbot_plugin_gpt_web"),
